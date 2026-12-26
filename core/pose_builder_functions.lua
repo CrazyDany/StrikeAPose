@@ -642,6 +642,45 @@ hook_event(HOOK_UPDATE, function()
     end
 end)
 
+-- =========================================================
+-- Background music muting when pose music is playing
+-- =========================================================
+
+local _sap_bgm_muted = false
+
+--- Returns true if any pose music stream is currently active (playing with
+-- nonzero volume). An entry in `_pose_music` exists only while its volume is
+-- above the silence threshold, so any remaining entry counts.
+--- @return boolean
+local function sap_pose_music_active()
+    for _, entry in pairs(_pose_music) do
+        if entry.frames_since_call < 2 then
+            return true
+        end
+    end
+    return false
+end
+
+--- Mutes the background music when pose music is playing and unmutes it when
+-- all pose music has stopped. Runs every frame.
+--- @return nil
+local function sap_update_bgm_muting()
+    local active = sap_pose_music_active()
+    if active and not _sap_bgm_muted then
+        -- Completely mute all sequence players (background music) while pose
+        -- music is playing.
+        set_audio_muted(1)
+        _sap_bgm_muted = true
+    elseif not active and _sap_bgm_muted then
+        set_audio_muted(0)
+        _sap_bgm_muted = false
+    end
+end
+
+hook_event(HOOK_UPDATE, function()
+    sap_update_bgm_muting()
+end)
+
 --- Plays pose music from a leader/source position with distance-based fade.
 --- @param ctx table|nil Pose context (its leader is the default source).
 --- @param music string|userdata Registered filename or preloaded stream.
