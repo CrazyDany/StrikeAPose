@@ -405,6 +405,61 @@ local function circle_hop(i)
     return math.sin(t * math.pi) * CIRCLE_HOP_HEIGHT
 end
 
+-- Actions in which the pose panel cannot be opened.
+-- Just list the action constants here; no `= true` needed.
+local BLOCKED_ACTIONS = {
+    ACT_IN_CANNON,
+    ACT_IN_QUICKSAND,
+    ACT_SHOCKWAVE_BOUNCE,
+    ACT_BURNING_GROUND,
+    ACT_HARD_BACKWARD_GROUND_KB,
+    ACT_HARD_FORWARD_GROUND_KB,
+    ACT_BACKWARD_GROUND_KB,
+    ACT_FORWARD_GROUND_KB,
+    ACT_SOFT_BACKWARD_GROUND_KB,
+    ACT_SOFT_FORWARD_GROUND_KB,
+    ACT_GROUND_BONK,
+    ACT_DEATH_EXIT_LAND,
+    ACT_QUICKSAND_JUMP_LAND,
+    ACT_HOLD_QUICKSAND_JUMP_LAND,
+    ACT_CRAZY_BOX_BOUNCE,
+    ACT_BACKWARD_AIR_KB,
+    ACT_FORWARD_AIR_KB,
+    ACT_HARD_FORWARD_AIR_KB,
+    ACT_HARD_BACKWARD_AIR_KB,
+    ACT_BURNING_JUMP,
+    ACT_BURNING_FALL,
+    ACT_SOFT_BONK,
+    ACT_LAVA_BOOST,
+    ACT_GETTING_BLOWN,
+    ACT_THROWN_FORWARD,
+    ACT_THROWN_BACKWARD,
+    ACT_DROWNING,
+    ACT_BACKWARD_WATER_KB,
+    ACT_FORWARD_WATER_KB,
+    ACT_WATER_DEATH,
+    ACT_WATER_SHOCKED,
+
+    ACT_ELECTROCUTION,
+    ACT_STANDING_DEATH,
+    ACT_QUICKSAND_DEATH,
+    ACT_SUFFOCATION,
+    ACT_DEATH_ON_STOMACH,
+    ACT_DEATH_ON_BACK,
+    ACT_EATEN_BY_BUBBA,
+    ACT_BUBBLED,
+    ACT_GRABBED,
+    ACT_BUTT_STUCK_IN_GROUND,
+    ACT_FEET_STUCK_IN_GROUND,
+    ACT_HEAD_STUCK_IN_GROUND
+}
+
+-- Build a lookup set for O(1) checks.
+local _blocked_actions_set = {}
+for _, action in ipairs(BLOCKED_ACTIONS) do
+    _blocked_actions_set[action] = true
+end
+
 -- =========================================================
 -- Input handling
 -- =========================================================
@@ -417,7 +472,9 @@ hook_event(HOOK_UPDATE, function()
     if not m then return end
     if m.area.camera == nil then return end
     if m.area.camera.cutscene ~= 0 then return end
-    if m.action == ACT_IN_CANNON then return end
+    if m.heldObj ~= nil then return end
+    if m.heldByObj ~= nil then return end
+    if _blocked_actions_set[m.action] then return end
 
     local visible_pose_ids = (_G.StrikeAPose and _G.StrikeAPose.visible_pose_ids) or {}
     local total_poses      = (_G.StrikeAPose and _G.StrikeAPose.visible_pose_count) or 0
