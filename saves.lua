@@ -10,7 +10,7 @@ local function GetStorageKey(slot_idx)
     return 'pose_name_slot' .. slot_idx
 end
 
---- Сохраняет позу в слот по её ID.
+--- Сохраняет позу в слот по её ID. Если pose_idx == 0, слот очищается.
 --- @param slot_idx integer
 --- @param pose_idx integer
 --- @return boolean
@@ -20,13 +20,26 @@ function SavePoseSlot(slot_idx, pose_idx)
         return false
     end
 
+    local storage_key = GetStorageKey(slot_idx)
+
+    -- НОВОЕ: Если ID позы равен 0, значит мы хотим ОЧИСТИТЬ слот
+    if pose_idx == nil or pose_idx == 0 then
+        if mod_storage_exists(storage_key) then
+            mod_storage_remove(storage_key)
+        end
+        poses_slots_cleared = true -- просто маркер
+        poses_slots_saved[slot_idx] = nil
+        log_to_console('Slot ' .. slot_idx .. ' cleared.')
+        return true
+    end
+
+    -- Старая логика сохранения
     local pose = _G.StrikeAPose:get_pose(pose_idx)
     if pose == nil then
         log_to_console('Pose with ID ' .. pose_idx .. ' not found.')
         return false
     end
 
-    local storage_key = GetStorageKey(slot_idx)
     if mod_storage_save(storage_key, pose.name) then
         poses_slots_saved[slot_idx] = pose_idx
         log_to_console('Slot ' .. slot_idx .. ' saved with pose name: ' .. pose.name)
@@ -80,11 +93,14 @@ hook_event(HOOK_ON_MODS_LOADED, function()
                     loaded_count = loaded_count + 1
                     log_to_console('Slot ' .. i .. ' loaded with pose name: ' .. name .. ' (ID ' .. found_id .. ')')
                 else
-                    log_to_console('Slot ' .. i .. ' has saved pose name "' .. name .. '" but no such pose found. Slot left empty.', CONSOLE_MESSAGE_WARNING)
+                    log_to_console(
+                    'Slot ' .. i .. ' has saved pose name "' .. name .. '" but no such pose found. Slot left empty.',
+                        CONSOLE_MESSAGE_WARNING)
                     poses_slots_saved[i] = nil
                 end
             else
-                log_to_console('Slot ' .. i .. ' storage key exists but load returned nil/empty. Slot left empty.', CONSOLE_MESSAGE_WARNING)
+                log_to_console('Slot ' .. i .. ' storage key exists but load returned nil/empty. Slot left empty.',
+                    CONSOLE_MESSAGE_WARNING)
                 poses_slots_saved[i] = nil
             end
         else

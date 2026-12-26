@@ -1,38 +1,49 @@
 local BINARY_ANGLE_MAX = 65536
 local ANGLE_TO_RAD = (2 * math.pi) / BINARY_ANGLE_MAX
 
+--- Converts a binary (0..65535) angle to radians.
+--- @param angle number
+--- @return number
 local function binary_to_rad(angle)
     return angle * ANGLE_TO_RAD
 end
+
+--- Converts radians to a binary (0..65535) angle.
+--- @param rad number
+--- @return number
 local function rad_to_binary(rad)
     return (rad / ANGLE_TO_RAD) % BINARY_ANGLE_MAX
 end
 
+--- Returns the camera yaw for a MarioState (binary angle).
+--- @param m MarioState
+--- @return integer
 function mario_get_camera_yaw(m)
     return m.area.camera.yaw + 0x8000
 end
 
+--- Computes the world-space stick direction relative to a camera yaw.
+--- @param m MarioState
+--- @param camYaw number Camera yaw (binary angle).
+--- @param deadZone number|nil Stick magnitude below which output is zero.
+--- @return {x:number, z:number, mag:number}
 function mario_get_stick_world_direction(m, camYaw, deadZone)
     deadZone = deadZone or 0.1
     local sx, sy = -m.controller.stickX, m.controller.stickY
     local mag = math.sqrt(sx * sx + sy * sy)
     if mag < deadZone then
-        return {
-            x = 0,
-            z = 0,
-            mag = 0
-        }
+        return { x = 0, z = 0, mag = 0 }
     end
     local rad = binary_to_rad(camYaw)
     local x = sy * math.sin(rad) + sx * math.cos(rad)
     local z = sy * math.cos(rad) - sx * math.sin(rad)
-    return {
-        x = x,
-        z = z,
-        mag = mag
-    }
+    return { x = x, z = z, mag = mag }
 end
 
+--- Converts a world-space X/Z direction to a binary yaw.
+--- @param dirX number
+--- @param dirZ number
+--- @return number Binary angle (0..65535).
 function mario_direction_to_binary_yaw(dirX, dirZ)
     if dirX == 0 and dirZ == 0 then
         return 0
@@ -40,18 +51,41 @@ function mario_direction_to_binary_yaw(dirX, dirZ)
     return rad_to_binary(math.atan2(dirX, dirZ))
 end
 
+--- Smoothly interpolates Mario's facing yaw toward a target.
+--- @param m MarioState
+--- @param targetYaw number Binary angle.
+--- @param lerpFactor number Interpolation weight (0..1).
+--- @return nil
 function mario_smooth_face_rotate(m, targetYaw, lerpFactor)
     local cur = m.faceAngle.y
     local diff = ((targetYaw - cur) % BINARY_ANGLE_MAX + BINARY_ANGLE_MAX / 2) % BINARY_ANGLE_MAX - BINARY_ANGLE_MAX / 2
     m.faceAngle.y = (cur + diff * lerpFactor) % BINARY_ANGLE_MAX
 end
 
+--- Smoothly interpolates Mario's horizontal velocity toward a target.
+--- @param m MarioState
+--- @param targetVel {x:number, z:number}
+--- @param lerpFactor number
+--- @return nil
 function mario_smooth_vel_approach(m, targetVel, lerpFactor)
     m.vel.x = m.vel.x + (targetVel.x - m.vel.x) * lerpFactor
     m.vel.z = m.vel.z + (targetVel.z - m.vel.z) * lerpFactor
     m.forwardVel = math.sqrt(m.vel.x * m.vel.x + m.vel.z * m.vel.z)
 end
 
+--- Higher-level velocity updater driven by stick, camera, facing, or a world vector.
+--- @param m MarioState
+--- @param opts table {
+---   direction?  : "stick"|"forward"|"camera"|{x:number, z:number},
+---   speed?      : number,
+---   lerp?       : number,
+---   accelLerp?  : number,
+---   brakeLerp?  : number,
+---   brake?      : boolean,
+---   maxSpeed?   : number,
+---   deadZone?   : number,
+--- }
+--- @return nil
 function mario_update_velocity(m, opts)
     opts = opts or {}
     local dir = opts.direction or "stick"
@@ -100,10 +134,7 @@ function mario_update_velocity(m, opts)
     local targetSpeed = math.sqrt(targetX * targetX + targetZ * targetZ)
     local lerpFactor = (targetSpeed >= currentSpeed) and accelLerp or brakeLerp
 
-    mario_smooth_vel_approach(m, {
-        x = targetX,
-        z = targetZ
-    }, lerpFactor)
+    mario_smooth_vel_approach(m, { x = targetX, z = targetZ }, lerpFactor)
 
     if maxSpeed then
         local vx, vz = m.vel.x, m.vel.z
@@ -116,6 +147,14 @@ function mario_update_velocity(m, opts)
     end
 end
 
+--- Smoothly rotates Mario's facing toward a configurable target (stick/camera/yaw).
+--- @param m MarioState
+--- @param opts table {
+---   target?    : "stick"|"camera"|"none"|number,
+---   lerp?      : number,
+---   deadZone?  : number,
+--- }
+--- @return nil
 function mario_update_face(m, opts)
     opts = opts or {}
     local target = opts.target or "stick"
@@ -143,6 +182,9 @@ function mario_update_face(m, opts)
     mario_smooth_face_rotate(m, targetYaw, lerp)
 end
 
+--- Performs a ground step; transitions to freefall if Mario leaves the floor.
+--- @param m MarioState
+--- @return boolean True if Mario stayed grounded.
 function mario_handle_ground_step(m)
     local stepResult = perform_ground_step(m)
     if stepResult == GROUND_STEP_LEFT_GROUND then
@@ -152,20 +194,33 @@ function mario_handle_ground_step(m)
     return true
 end
 
+--- Launches Mario into a jump with the given vertical velocity.
+--- @param m MarioState
+--- @param jumpVel number
+--- @return boolean Always returns true.
 function mario_do_jump(m, jumpVel)
     m.vel.y = jumpVel
     set_mario_action(m, ACT_JUMP, 0)
     return true
 end
 
+--- Returns true if Mario is on the ground.
+--- @param m MarioState
+--- @return boolean
 function mario_is_grounded(m)
     return not ((m.action & ACT_FLAG_AIR) ~= 0)
 end
 
+--- Returns true if Mario is airborne.
+--- @param m MarioState
+--- @return boolean
 function mario_is_airborne(m)
     return (m.action & ACT_FLAG_AIR) ~= 0
 end
 
+--- Returns the binary yaw of Mario's current velocity (falls back to facing).
+--- @param m MarioState
+--- @return number
 function mario_get_velocity_yaw(m)
     if m.forwardVel < 0.1 then
         return m.faceAngle.y
@@ -173,24 +228,35 @@ function mario_get_velocity_yaw(m)
     return mario_direction_to_binary_yaw(m.vel.x, m.vel.z)
 end
 
-local id_bhvPoseMesh = hook_behavior(nil, OBJ_LIST_GENACTOR, true, function(o)
-    o.oFlags = OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE
-    o.oIntangibleTimer = -1
-    o.oOpacity = 255
-end, function(o)
-    local life = (o.oDamageOrCoinValue or 1) - 1
-    if life <= 0 then
-        obj_mark_for_deletion(o)
-    else
-        o.oDamageOrCoinValue = life
-    end
-end, "PoseMesh")
+--- Behavior ID for the pose-mesh object used by the pose builder.
+local id_bhvPoseMesh = hook_behavior(nil, OBJ_LIST_GENACTOR, true,
+    --- Pose-mesh init callback.
+    --- @param o Object
+    --- @return nil
+    function(o)
+        o.oFlags = OBJ_FLAG_UPDATE_GFX_POS_AND_ANGLE
+        o.oIntangibleTimer = -1
+        o.oOpacity = 255
+    end,
+    --- Pose-mesh update callback; decrements lifetime and deletes at zero.
+    --- @param o Object
+    --- @return nil
+    function(o)
+        local life = (o.oDamageOrCoinValue or 1) - 1
+        if life <= 0 then
+            obj_mark_for_deletion(o)
+        else
+            o.oDamageOrCoinValue = life
+        end
+    end,
+    "PoseMesh")
 
+--- Converts a world position to an offset relative to Mario's facing.
 --- @param m MarioState
 --- @param wx number
 --- @param wy number
 --- @param wz number
---- @return table
+--- @return {x:number, y:number, z:number}
 local function world_to_local_offset(m, wx, wy, wz)
     local dx, dy, dz = wx - m.pos.x, wy - m.pos.y, wz - m.pos.z
     local cosA, sinA = coss(m.faceAngle.y), sins(m.faceAngle.y)
@@ -207,13 +273,12 @@ local FOOT_LEFT, FOOT_RIGHT = 2, 3
 --- @type table<string, {pos?: table, pos_fn?: fun(m: MarioState): table, rot_fn?: fun(m: MarioState): table}>
 local BODY_ANCHORS = {
     root = {
-        pos = {
-            x = 0,
-            y = 0,
-            z = 0
-        }
+        pos = { x = 0, y = 0, z = 0 }
     },
 
+    --- Torso offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     torso = {
         pos_fn = function(m)
             local tp = m.marioBodyState.torsoPos
@@ -221,6 +286,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Head offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     head = {
         pos_fn = function(m)
             local hp = m.marioBodyState.headPos
@@ -228,6 +296,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Left-hand offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     left_hand = {
         pos_fn = function(m)
             return world_to_local_offset(m, get_hand_foot_pos_x(m, HAND_LEFT), get_hand_foot_pos_y(m, HAND_LEFT),
@@ -235,6 +306,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Right-hand offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     right_hand = {
         pos_fn = function(m)
             return world_to_local_offset(m, get_hand_foot_pos_x(m, HAND_RIGHT), get_hand_foot_pos_y(m, HAND_RIGHT),
@@ -242,6 +316,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Midpoint between both hands relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     both_hands = {
         pos_fn = function(m)
             local lx = (get_hand_foot_pos_x(m, 0) + get_hand_foot_pos_x(m, 1)) * 0.5
@@ -251,6 +328,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Left-foot offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     left_foot = {
         pos_fn = function(m)
             return world_to_local_offset(m, get_hand_foot_pos_x(m, FOOT_LEFT), get_hand_foot_pos_y(m, FOOT_LEFT),
@@ -258,6 +338,9 @@ local BODY_ANCHORS = {
         end
     },
 
+    --- Right-foot offset relative to Mario.
+    --- @param m MarioState
+    --- @return {x:number, y:number, z:number}
     right_foot = {
         pos_fn = function(m)
             return world_to_local_offset(m, get_hand_foot_pos_x(m, FOOT_RIGHT), get_hand_foot_pos_y(m, FOOT_RIGHT),
@@ -266,31 +349,21 @@ local BODY_ANCHORS = {
     },
 
     front = {
-        pos = {
-            x = 0,
-            y = 60,
-            z = 40
-        }
+        pos = { x = 0, y = 60, z = 40 }
     },
     back = {
-        pos = {
-            x = 0,
-            y = 60,
-            z = -40
-        },
+        pos = { x = 0, y = 60, z = -40 },
         yaw = 0x8000
     }
 }
 
-local ZERO_OFFSET = {
-    x = 0,
-    y = 0,
-    z = 0
-}
+local ZERO_OFFSET = { x = 0, y = 0, z = 0 }
 
+--- Resolves a named anchor to a local offset (and its extra yaw).
 --- @param m MarioState
 --- @param name string|nil
---- @return table pos, number yaw
+--- @return {x:number, y:number, z:number} pos
+--- @return number yaw
 local function resolve_anchor(m, name)
     if name == nil then
         return ZERO_OFFSET, 0
@@ -311,25 +384,23 @@ local function resolve_anchor(m, name)
     return p, a.yaw or 0
 end
 
---- @param m MarioState
---- @param target MarioState
+--- Attaches `m` to `target` at a named anchor + offset.
+--- @param m MarioState The follower.
+--- @param target MarioState The anchor target.
 --- @param opts table {
 ---   anchor?      : string,
 ---   offset?      : {x,y,z},
----   face_target? : boolean,  -- копировать faceAngle.y таргета (default true)
----   yaw?         : number,   -- абсолютный yaw (0..65535), переопределяет face_target
----   yaw_offset?  : number,   -- смещение относительно yaw таргета (0..65535)
+---   face_target? : boolean,  -- copy target's faceAngle.y (default true)
+---   yaw?         : number,   -- absolute yaw (0..65535), overrides face_target
+---   yaw_offset?  : number,   -- offset relative to target yaw (0..65535)
 ---   pitch?       : number,
 ---   roll?        : number,
 --- }
+--- @return nil
 function mario_attach_to(m, target, opts)
     opts = opts or {}
     local face_target = (opts.face_target ~= false)
-    local offset = opts.offset or {
-        x = 0,
-        y = 0,
-        z = 0
-    }
+    local offset = opts.offset or { x = 0, y = 0, z = 0 }
 
     local anchor_off = ZERO_OFFSET
     if opts.anchor then
@@ -387,17 +458,18 @@ function mario_attach_to(m, target, opts)
     end
 end
 
---- @param opts table
+--- Spawns a pose-mesh object at the given options.
+--- @param opts table {
+---   model:integer, pos?:{x,y,z}, yaw?:number, pitch?:number, roll?:number,
+---   scale?:number|{x,y,z}, animID?:integer, curAnim?:integer,
+---   animYTrans?:number, animFrame?:number, opacity?:integer, lifetime?:integer,
+--- }
 --- @return Object|nil
 local function spawn_pose_mesh(opts)
     if not opts or opts.model == nil then
         return nil
     end
-    local pos = opts.pos or {
-        x = 0,
-        y = 0,
-        z = 0
-    }
+    local pos = opts.pos or { x = 0, y = 0, z = 0 }
 
     return spawn_non_sync_object(id_bhvPoseMesh, opts.model, pos.x, pos.y, pos.z, function(o)
         o.oFaceAnglePitch = opts.pitch or 0
@@ -436,6 +508,7 @@ local function spawn_pose_mesh(opts)
     end)
 end
 
+--- Captures a MarioState's visual state as a spawnable snapshot.
 --- @param m MarioState
 --- @return table
 local function mario_capture_snapshot(m)
@@ -443,11 +516,7 @@ local function mario_capture_snapshot(m)
     local ai = gfx.animInfo
     return {
         model = obj_get_model_id_extended(m.marioObj),
-        pos = {
-            x = m.pos.x,
-            y = m.pos.y,
-            z = m.pos.z
-        },
+        pos = { x = m.pos.x, y = m.pos.y, z = m.pos.z },
         yaw = gfx.angle.y,
         pitch = gfx.angle.x,
         roll = gfx.angle.z,
@@ -465,8 +534,9 @@ local function mario_capture_snapshot(m)
     }
 end
 
---- @param snap table
---- @param overrides table|nil
+--- Spawns a pose-mesh object reconstructed from a snapshot, with optional field overrides.
+--- @param snap table|nil Snapshot returned by `mario_capture_snapshot`.
+--- @param overrides table|nil Fields to override on the snapshot.
 --- @return Object|nil
 local function spawn_snapshot_mesh(snap, overrides)
     if not snap then
@@ -474,6 +544,9 @@ local function spawn_snapshot_mesh(snap, overrides)
     end
     overrides = overrides or {}
 
+    --- Returns the override for a field or falls back to the snapshot value.
+    --- @param field string
+    --- @return any
     local function pick(field)
         local v = overrides[field]
         if v == nil then
@@ -498,16 +571,13 @@ local function spawn_snapshot_mesh(snap, overrides)
     })
 end
 
+--- Spawns a pose-mesh object at an anchor + offset relative to Mario.
 --- @param m MarioState
 --- @param opts table
 --- @return Object|nil
 local function spawn_mesh_at_offset(m, opts)
     opts = opts or {}
-    local off = opts.offset or {
-        x = 0,
-        y = 0,
-        z = 0
-    }
+    local off = opts.offset or { x = 0, y = 0, z = 0 }
     local anchor_off, anchor_yaw = resolve_anchor(m, opts.anchor)
 
     local lx = anchor_off.x + off.x
@@ -534,6 +604,7 @@ local POSE_MUSIC_FADE_DEFAULT = 7500.0
 local _pose_music_cache = {}
 local _pose_music = {}
 
+--- Preloads an audio stream by filename (call at load time).
 --- @param filename string
 --- @return userdata|nil
 function pose_music_register(filename)
@@ -546,6 +617,8 @@ function pose_music_register(filename)
     return s
 end
 
+--- Stops every currently-playing pose music stream.
+--- @return nil
 function pose_music_stop_all()
     for key, entry in pairs(_pose_music) do
         audio_stream_set_volume(entry.stream, 0)
@@ -554,6 +627,8 @@ function pose_music_stop_all()
     end
 end
 
+--- Update hook: stops music streams that haven't been re-triggered in two frames.
+--- @return nil
 hook_event(HOOK_UPDATE, function()
     for key, entry in pairs(_pose_music) do
         if entry.frames_since_call >= 2 then
@@ -567,13 +642,18 @@ hook_event(HOOK_UPDATE, function()
     end
 end)
 
---- @param ctx table|nil pose context (its leader is the default source)
---- @param music string|userdata registered filename or preloaded stream
---- @param volume number|nil base volume, default 1.0
---- @param opts table|nil
+--- Plays pose music from a leader/source position with distance-based fade.
+--- @param ctx table|nil Pose context (its leader is the default source).
+--- @param music string|userdata Registered filename or preloaded stream.
+--- @param volume number|nil Base volume, default 1.0.
+--- @param opts table|nil Options: `sourcePlayerIndex`, `fadeDistance`.
+--- @return nil
 function play_pose_music(ctx, music, volume, opts)
+    if not _G.SAP_PosesMusic then return end
+
     opts = opts or {}
     local baseVol = volume or 1.0
+
     local fade = opts.fadeDistance or POSE_MUSIC_FADE_DEFAULT
 
     local localM = gMarioStates[0]
@@ -601,7 +681,7 @@ function play_pose_music(ctx, music, volume, opts)
             if not _pose_music_cache[warn_key] then
                 _pose_music_cache[warn_key] = true
                 log_to_console('PoseBuilder: audio "' .. tostring(music) ..
-                                   '" not registered. Call pose_music_register() at load time.', CONSOLE_MESSAGE_ERROR)
+                    '" not registered. Call pose_music_register() at load time.', CONSOLE_MESSAGE_ERROR)
             end
             return
         end
@@ -630,6 +710,65 @@ function play_pose_music(ctx, music, volume, opts)
     entry.volume = targetVol
     entry.frames_since_call = 0
 end
+
+-- =========================================================
+-- Pose Animation Helpers
+-- =========================================================
+
+--- Ensures a specific custom animation is currently applied to Mario.
+--- @param m MarioState
+--- @param anim_name string
+--- @return nil
+function mario_ensure_anim(m, anim_name)
+    if smlua_anim_util_get_current_animation_name(m.marioObj) ~= anim_name then
+        smlua_anim_util_set_animation(m.marioObj, anim_name)
+    end
+end
+
+--- Applies an animation and freezes it at a specific frame.
+--- @param m MarioState
+--- @param anim_name string
+--- @param frame number
+--- @return nil
+function mario_set_anim_frame(m, anim_name, frame)
+    smlua_anim_util_set_animation(m.marioObj, anim_name)
+    local ai                = m.marioObj.header.gfx.animInfo
+    ai.animFrame            = frame
+    ai.animFrameAccelAssist = frame * 0x10000
+    ai.animAccel            = 0
+end
+
+--- Copies animation progress from a leader to a follower (for coop sync).
+--- @param follower MarioState
+--- @param leader MarioState
+--- @return nil
+function mario_sync_anim(follower, leader)
+    local la = leader.marioObj.header.gfx.animInfo
+    local fa = follower.marioObj.header.gfx.animInfo
+    if not la or not fa then return end
+    fa.animFrame            = la.animFrame
+    fa.animFrameAccelAssist = la.animFrameAccelAssist
+    fa.animAccel            = la.animAccel
+    fa.animYTrans           = la.animYTrans
+end
+
+--- Teleports Mario to a position and yaw, zeroing velocity.
+--- @param m MarioState
+--- @param px number
+--- @param py number
+--- @param pz number
+--- @param yaw integer|number
+--- @return nil
+function mario_apply_transform(m, px, py, pz, yaw)
+    m.pos.x, m.pos.y, m.pos.z = px, py, pz
+    m.forwardVel = 0
+    m.faceAngle.y = yaw
+
+    local gfx = m.marioObj.header.gfx
+    gfx.pos.x, gfx.pos.y, gfx.pos.z = px, py, pz
+    gfx.angle.y = yaw
+end
+
 _G.sp_pose_builder = {
     mario_get_camera_yaw = mario_get_camera_yaw,
     mario_get_stick_world_direction = mario_get_stick_world_direction,
@@ -652,5 +791,9 @@ _G.sp_pose_builder = {
     body_anchors = BODY_ANCHORS,
     pose_music_register = pose_music_register,
     pose_music_stop_all = pose_music_stop_all,
-    play_pose_music = play_pose_music
+    play_pose_music = play_pose_music,
+    mario_ensure_anim = mario_ensure_anim,
+    mario_set_anim_frame = mario_set_anim_frame,
+    mario_sync_anim = mario_sync_anim,
+    mario_apply_transform = mario_apply_transform,
 }
